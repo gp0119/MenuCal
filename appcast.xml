@@ -37,5 +37,13 @@
     <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
     <enclosure url="https://github.com/gp0119/MenuCal/releases/download/v1.0.4/MenuCal.dmg" type="application/octet-stream" sparkle:edSignature="YQYTTIOrStrsmYOAq6boQoEQdCIfY9+4K8EE9bL9oDOaLKiwHJTOxlMAfrc2x5eTqKtv1BuelX48pa02KsM6AA==" length="1883044" />
 </item>
+<item>
+    <title>MenuCal 1.0.5</title>
+    <pubDate>Fri, 11 Dec 2026 08:03:57 +0000</pubDate>
+    <sparkle:version>36</sparkle:version>
+    <sparkle:shortVersionString>1.0.5</sparkle:shortVersionString>
+    <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+    <enclosure url="https://github.com/gp0119/MenuCal/releases/download/v1.0.5/MenuCal.dmg" type="application/octet-stream" sparkle:edSignature="uAWh0gHRKGngseXIm19jyD8aKKpAuF58PcwUZEVuBPkybNBtHP6WwT2262F2WcYXBfiWzHkVo+2NI7j4IXwVCg==" length="2011566" />
+</item>
     </channel>
 </rss>
