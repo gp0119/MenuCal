@@ -2,7 +2,7 @@ import CoreGraphics
 
 enum CalendarGridLayout {
     static let dayCellSize: CGFloat = 44
-    static let dayContentSize: CGFloat = 38
+    static let dayContentSize: CGFloat = 40
     static let rowCount = 5
     static let columnCount = 7
     static let weekNumberColumnWidth: CGFloat = 24

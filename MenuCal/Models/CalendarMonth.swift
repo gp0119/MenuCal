@@ -11,6 +11,6 @@ struct CalendarMonth: Identifiable, Hashable, Sendable {
         let components = calendar.dateComponents([.year, .month], from: startDate)
         self.year = components.year!
         self.month = components.month!
-        self.id = String(format: "%04d-%02d", year, month)
+        self.id = CalendarDay.makeMonthID(year: self.year, month: self.month)
     }
 }

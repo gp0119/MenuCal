@@ -26,6 +26,6 @@ struct SettingsView: View {
                 CalendarSettingsView()
             }
         }
-        .frame(width: 440, height: 480)
+        .frame(width: 450, height: 520)
     }
 }

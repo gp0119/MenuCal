@@ -7,14 +7,14 @@
 
 import Foundation
 
-struct MenuBarItem: Codable, Identifiable, Sendable {
+struct MenuBarItem: Codable, Equatable, Identifiable, Sendable {
     let component: MenuBarComponent
     var isEnabled: Bool
 
     var id: MenuBarComponent { component }
 }
 
-struct MenuBarDisplaySettings: Codable, Sendable {
+struct MenuBarDisplaySettings: Codable, Equatable, Sendable {
     var items: [MenuBarItem]
     var showSeconds: Bool
     var iconStyle: MenuBarIconStyle

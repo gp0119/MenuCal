@@ -9,14 +9,18 @@ private final class CalendarMenuModel: ObservableObject {
         let weeks: [CalendarWeek]
         let fallbackMonth: CalendarMonth
         let monthsByID: [String: CalendarMonth]
+        let daysByID: [String: CalendarDay]
         let weekIndexByID: [String: Int]
         let firstDayWeekIDByMonthID: [String: String]
+        let todayDayKey: Int
+        let today: CalendarDay?
     }
 
     @Published private var data: Data
 
     var weeks: [CalendarWeek] { data.weeks }
-    var today: CalendarDay { data.weeks.lazy.flatMap(\.days).first(where: \.isToday)! }
+    var today: CalendarDay? { data.today }
+    var todayDayKey: Int { data.todayDayKey }
     var fallbackMonth: CalendarMonth { data.fallbackMonth }
     var monthsByID: [String: CalendarMonth] { data.monthsByID }
     var weekIndexByID: [String: Int] { data.weekIndexByID }
@@ -31,7 +35,19 @@ private final class CalendarMenuModel: ObservableObject {
     }
 
     func day(matching id: String) -> CalendarDay? {
-        data.weeks.lazy.flatMap(\.days).first { $0.id == id }
+        data.daysByID[id]
+    }
+
+    /// Returns true if the target month is already loaded with sufficient scroll buffer
+    /// on both sides so we can jump directly without regenerating the 5-year range.
+    func canScrollDirectly(toMonthID monthID: String, marginWeeks: Int = 24) -> Bool {
+        guard
+            let weekID = firstDayWeekIDByMonthID[monthID],
+            let index = weekIndexByID[weekID]
+        else {
+            return false
+        }
+        return index >= marginWeeks && index <= weeks.count - marginWeeks
     }
 
     func firstVisibleWeekID(showing day: CalendarDay) -> String? {
@@ -39,7 +55,7 @@ private final class CalendarMenuModel: ObservableObject {
             let firstWeekID = firstDayWeekIDByMonthID[day.monthID],
             let firstWeekIndex = weekIndexByID[firstWeekID],
             let dayWeekIndex = weeks[firstWeekIndex...].firstIndex(where: { week in
-                week.days.contains { $0.id == day.id }
+                week.contains(dayKey: day.dayKey)
             })
         else { return nil }
 
@@ -50,13 +66,26 @@ private final class CalendarMenuModel: ObservableObject {
     private static func makeData(around date: Date, weekStartDay: WeekStartDay, today: Date) -> Data {
         let generator = CalendarGenerator()
         let weeks = generator.weeks(around: date, weekStartDay: weekStartDay, today: today)
+        let todayKey = CalendarDay.makeDayKey(for: today)
 
         var weekIndexByID: [String: Int] = [:]
+        weekIndexByID.reserveCapacity(weeks.count)
         var firstDayWeekIDByMonthID: [String: String] = [:]
+        firstDayWeekIDByMonthID.reserveCapacity(64)
+        var daysByID: [String: CalendarDay] = [:]
+        daysByID.reserveCapacity(weeks.count * CalendarGridLayout.columnCount)
+        var todayDay: CalendarDay?
+
         for (index, week) in weeks.enumerated() {
             weekIndexByID[week.id] = index
-            for day in week.days where day.day == 1 {
-                firstDayWeekIDByMonthID[day.monthID] = week.id
+            for day in week.days {
+                daysByID[day.id] = day
+                if day.day == 1 {
+                    firstDayWeekIDByMonthID[day.monthID] = week.id
+                }
+                if day.dayKey == todayKey {
+                    todayDay = day
+                }
             }
         }
 
@@ -65,14 +94,17 @@ private final class CalendarMenuModel: ObservableObject {
             weeks: weeks,
             fallbackMonth: generator.month(containing: date) ?? months[months.count / 2],
             monthsByID: Dictionary(uniqueKeysWithValues: months.map { ($0.id, $0) }),
+            daysByID: daysByID,
             weekIndexByID: weekIndexByID,
-            firstDayWeekIDByMonthID: firstDayWeekIDByMonthID
+            firstDayWeekIDByMonthID: firstDayWeekIDByMonthID,
+            todayDayKey: todayKey,
+            today: todayDay
         )
     }
 }
 
 struct CalendarMenuView: View {
-    @EnvironmentObject private var store: SettingsStore
+    @Environment(SettingsStore.self) private var store
 
     private let weekStartDay: WeekStartDay
     private let updater: SPUUpdater
@@ -111,21 +143,32 @@ struct CalendarMenuView: View {
         self.weekStartDay = weekStartDay
         self.updater = updater
         self.currentDate = currentDate
-        let model = CalendarMenuModel(weekStartDay: weekStartDay, today: currentDate)
-        _model = StateObject(wrappedValue: model)
 
-        let currentMonth = CalendarGenerator().month(containing: currentDate)
-        let initialVisibleMonth = currentMonth ?? model.fallbackMonth
-        let today = model.today
-        initialScrollWeekID = model.firstVisibleWeekID(showing: today)
+        // Pass the constructor directly into StateObject's @autoclosure so SwiftUI
+        // only generates the 5-year week grid ONCE instead of on every re-init.
+        _model = StateObject(
+            wrappedValue: CalendarMenuModel(weekStartDay: weekStartDay, today: currentDate)
+        )
+
+        let generator = CalendarGenerator()
+        let initialToday = generator.day(for: currentDate, weekStartDay: weekStartDay, today: currentDate)
+        let initialVisibleMonth = generator.month(containing: currentDate)
+            ?? CalendarMonth(startDate: currentDate, calendar: .current)
+        initialScrollWeekID = generator.initialVisibleWeekID(
+            showing: currentDate,
+            weekStartDay: weekStartDay
+        )
         _visibleMonth = State(initialValue: initialVisibleMonth)
-        _selectedDay = State(initialValue: today)
-        _lastResetDayID = State(initialValue: today.id)
+        _selectedDay = State(initialValue: initialToday)
+        _lastResetDayID = State(initialValue: initialToday.id)
     }
 
     private var currentDayID: String {
-        let components = Calendar.current.dateComponents([.year, .month, .day], from: currentDate)
-        return String(format: "%04d-%02d-%02d", components.year!, components.month!, components.day!)
+        CalendarDay.makeDayID(for: currentDate)
+    }
+
+    private var currentDayKey: Int {
+        CalendarDay.makeDayKey(for: currentDate)
     }
 
     private func month(focusedBy topWeekID: String?) -> CalendarMonth {
@@ -156,7 +199,16 @@ struct CalendarMenuView: View {
         return selectedDay
     }
 
-    private func regenerateAndScrollToMonth(year: Int, month: Int) {
+    private func navigateToMonth(year: Int, month: Int, animated: Bool = false) {
+        let monthID = CalendarDay.makeMonthID(year: year, month: month)
+        if model.canScrollDirectly(toMonthID: monthID) {
+            if let targetMonth = model.monthsByID[monthID] {
+                visibleMonth = targetMonth
+            }
+            scrollToLoadedMonth(monthID: monthID, disablesAnimations: !animated)
+            return
+        }
+
         guard
             let date = Calendar.current.date(
                 from: DateComponents(year: year, month: month, day: 1))
@@ -165,16 +217,33 @@ struct CalendarMenuView: View {
         }
 
         model.regenerate(around: date, weekStartDay: weekStartDay, today: currentDate)
+        if let targetMonth = model.monthsByID[monthID] {
+            visibleMonth = targetMonth
+        }
         Task { @MainActor in
             await Task.yield()
-            scrollToLoadedMonth(year: year, month: month)
+            scrollToLoadedMonth(monthID: monthID, disablesAnimations: true)
         }
     }
 
-    private func scrollToLoadedMonth(year: Int, month: Int) {
-        let monthID = String(format: "%04d-%02d", year, month)
+    private func stepMonth(by delta: Int) {
+        guard
+            let targetDate = Calendar.current.date(
+                byAdding: .month,
+                value: delta,
+                to: visibleMonth.startDate
+            )
+        else {
+            return
+        }
+        let components = Calendar.current.dateComponents([.year, .month], from: targetDate)
+        guard let year = components.year, let month = components.month else { return }
+        navigateToMonth(year: year, month: month, animated: true)
+    }
+
+    private func scrollToLoadedMonth(monthID: String, disablesAnimations: Bool = false) {
         guard let weekID = model.firstDayWeekIDByMonthID[monthID] else { return }
-        requestScroll(to: weekID)
+        requestScroll(to: weekID, disablesAnimations: disablesAnimations)
     }
 
     private func requestScroll(to weekID: String, disablesAnimations: Bool = false) {
@@ -186,11 +255,34 @@ struct CalendarMenuView: View {
         )
     }
 
-    private func resetToCurrentMonth(referenceDate: Date = .now) {
+    private func resetToCurrentMonth(referenceDate: Date = .now, animated: Bool = false) {
+        let targetKey = CalendarDay.makeDayKey(for: referenceDate)
+        let targetID = CalendarDay.makeDayID(for: referenceDate)
+
+        // Reuse the existing 5-year week grid whenever today is already loaded
+        // and up-to-date, avoiding ~1,825 day allocations on every popover close.
+        if
+            model.todayDayKey == targetKey,
+            let existingToday = model.day(matching: targetID),
+            let weekID = model.firstVisibleWeekID(showing: existingToday)
+        {
+            selectedDay = existingToday
+            lastResetDayID = existingToday.id
+            if let todayMonth = model.monthsByID[existingToday.monthID] {
+                visibleMonth = todayMonth
+            }
+            requestScroll(to: weekID, disablesAnimations: !animated)
+            return
+        }
+
         model.regenerate(around: referenceDate, weekStartDay: weekStartDay, today: referenceDate)
         let today = model.today
+            ?? CalendarGenerator().day(for: referenceDate, weekStartDay: weekStartDay, today: referenceDate)
         selectedDay = today
         lastResetDayID = today.id
+        if let todayMonth = model.monthsByID[today.monthID] {
+            visibleMonth = todayMonth
+        }
         Task { @MainActor in
             await Task.yield()
             if let weekID = model.firstVisibleWeekID(showing: today) {
@@ -200,60 +292,80 @@ struct CalendarMenuView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let activeSelectedDay = displayedSelectedDay
+        let todayKey = currentDayKey
+
+        VStack(alignment: .leading, spacing: 10) {
             CalendarHeaderView(
                 month: visibleMonth,
-                onGoToToday: { resetToCurrentMonth(referenceDate: currentDate) },
-                onSelectMonth: regenerateAndScrollToMonth,
+                currentDate: currentDate,
+                usesTranslucentBackground: store.usesTranslucentCalendarBackground,
+                onPreviousMonth: { stepMonth(by: -1) },
+                onNextMonth: { stepMonth(by: 1) },
+                onGoToToday: { resetToCurrentMonth(referenceDate: currentDate, animated: true) },
+                onSelectMonth: { year, month in
+                    navigateToMonth(year: year, month: month, animated: false)
+                },
                 updater: updater,
                 accentColor: accentColor
             )
             .padding(.trailing, CalendarGridLayout.trailingPadding)
-            WeekdayHeaderView(
-                weekStartDay: weekStartDay,
-                showWeekNumbers: store.showsWeekNumbers
-            )
-            CalendarScrollView(
-                initialScrollWeekID: initialScrollWeekID,
-                scrollRequest: scrollRequest,
-                weeks: model.weeks,
-                focusedMonthID: visibleMonth.id,
-                showLunarCalendar: store.calendar.showLunarCalendar,
-                showSolarTerms: store.calendar.showSolarTerms,
-                showPublicHolidays: store.calendar.showPublicHolidays,
-                showWeekNumbers: store.showsWeekNumbers,
-                selectedDayID: displayedSelectedDay.id,
-                currentDayID: currentDayID,
-                accentColor: accentColor,
-                holidayColor: holidayColor,
-                workdayColor: workdayColor,
-                festivalColor: festivalColor,
-                solarTermColor: solarTermColor,
-                onSelectDay: { selectedDay = $0 },
-                onTopWeekChange: { topWeekID in
-                    let newVisibleMonth = month(focusedBy: topWeekID)
-                    if newVisibleMonth.id != visibleMonth.id {
-                        visibleMonth = newVisibleMonth
+
+            VStack(spacing: 4) {
+                WeekdayHeaderView(
+                    weekStartDay: weekStartDay,
+                    showWeekNumbers: store.showsWeekNumbers
+                )
+
+                CalendarScrollView(
+                    initialScrollWeekID: initialScrollWeekID,
+                    scrollRequest: scrollRequest,
+                    weeks: model.weeks,
+                    focusedMonthID: visibleMonth.id,
+                    showLunarCalendar: store.calendar.showLunarCalendar,
+                    showSolarTerms: store.calendar.showSolarTerms,
+                    showPublicHolidays: store.calendar.showPublicHolidays,
+                    showWeekNumbers: store.showsWeekNumbers,
+                    usesTranslucentBackground: store.usesTranslucentCalendarBackground,
+                    selectedDayKey: activeSelectedDay.dayKey,
+                    todayDayKey: todayKey,
+                    accentColor: accentColor,
+                    holidayColor: holidayColor,
+                    workdayColor: workdayColor,
+                    festivalColor: festivalColor,
+                    solarTermColor: solarTermColor,
+                    onSelectDay: { selectedDay = $0 },
+                    onTopWeekChange: { topWeekID in
+                        let newVisibleMonth = month(focusedBy: topWeekID)
+                        if newVisibleMonth.id != visibleMonth.id {
+                            visibleMonth = newVisibleMonth
+                        }
                     }
-                }
-            )
+                )
+            }
+
             Divider()
+                .opacity(0.6)
                 .padding(.trailing, CalendarGridLayout.trailingPadding)
+
             SelectedDayDetailView(
-                day: displayedSelectedDay,
+                day: activeSelectedDay,
+                referenceDate: currentDate,
                 showLunarCalendar: store.calendar.showLunarCalendar,
                 showSolarTerms: store.calendar.showSolarTerms,
                 showPublicHolidays: store.calendar.showPublicHolidays,
+                usesTranslucentBackground: store.usesTranslucentCalendarBackground,
+                accentColor: accentColor,
                 holidayColor: holidayColor,
                 workdayColor: workdayColor,
                 festivalColor: festivalColor,
                 solarTermColor: solarTermColor
             )
-                .padding(.trailing, CalendarGridLayout.trailingPadding)
+            .padding(.trailing, CalendarGridLayout.trailingPadding)
         }
-        .padding(.top, 16)
+        .padding(.top, 14)
         .padding(.leading, CalendarGridLayout.menuLeadingPadding)
-        .padding(.bottom, 16)
+        .padding(.bottom, 14)
         .padding(.trailing, CalendarGridLayout.menuTrailingPadding)
         .frame(width: CalendarGridLayout.windowWidth(showWeekNumbers: store.showsWeekNumbers))
         .background {

@@ -24,8 +24,9 @@ struct CalendarScrollView: View {
     let showSolarTerms: Bool
     let showPublicHolidays: Bool
     let showWeekNumbers: Bool
-    let selectedDayID: String
-    let currentDayID: String
+    let usesTranslucentBackground: Bool
+    let selectedDayKey: Int
+    let todayDayKey: Int
     let accentColor: Color
     let holidayColor: Color
     let workdayColor: Color
@@ -43,8 +44,9 @@ struct CalendarScrollView: View {
         showSolarTerms: Bool,
         showPublicHolidays: Bool,
         showWeekNumbers: Bool,
-        selectedDayID: String,
-        currentDayID: String,
+        usesTranslucentBackground: Bool,
+        selectedDayKey: Int,
+        todayDayKey: Int,
         accentColor: Color,
         holidayColor: Color,
         workdayColor: Color,
@@ -66,8 +68,9 @@ struct CalendarScrollView: View {
         self.showSolarTerms = showSolarTerms
         self.showPublicHolidays = showPublicHolidays
         self.showWeekNumbers = showWeekNumbers
-        self.selectedDayID = selectedDayID
-        self.currentDayID = currentDayID
+        self.usesTranslucentBackground = usesTranslucentBackground
+        self.selectedDayKey = selectedDayKey
+        self.todayDayKey = todayDayKey
         self.accentColor = accentColor
         self.holidayColor = holidayColor
         self.workdayColor = workdayColor
@@ -81,6 +84,8 @@ struct CalendarScrollView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(weeks) { week in
+                    // Scope selectedDayKey and todayDayKey to the single week that owns
+                    // them so selecting a date only invalidates the 1-2 affected rows.
                     WeekRowView(
                         week: week,
                         focusedMonthID: focusedMonthID,
@@ -88,8 +93,9 @@ struct CalendarScrollView: View {
                         showSolarTerms: showSolarTerms,
                         showPublicHolidays: showPublicHolidays,
                         showWeekNumbers: showWeekNumbers,
-                        selectedDayID: selectedDayID,
-                        currentDayID: currentDayID,
+                        usesTranslucentBackground: usesTranslucentBackground,
+                        selectedDayKey: week.contains(dayKey: selectedDayKey) ? selectedDayKey : nil,
+                        todayDayKey: week.contains(dayKey: todayDayKey) ? todayDayKey : nil,
                         accentColor: accentColor,
                         holidayColor: holidayColor,
                         workdayColor: workdayColor,
@@ -97,6 +103,7 @@ struct CalendarScrollView: View {
                         solarTermColor: solarTermColor,
                         onSelectDay: onSelectDay
                     )
+                    .equatable()
                 }
             }
             .padding(.trailing, CalendarGridLayout.trailingPadding)
@@ -104,20 +111,27 @@ struct CalendarScrollView: View {
             .scrollTargetLayout()
         }
         // Every row is one week of uniform height, so ScrollPosition tracks the
-        // top-most week as the user scrolls and scrollTo(...) lands precisely on a
-        // single call. The parent maps weeks to months for the header and jumps.
+        // top-most week and viewAligned snapping ensures rows never settle half-clipped.
         .scrollPosition($scrollPosition, anchor: .top)
+        .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: CalendarGridLayout.gridHeight)
+        .clipped()
         .onChange(of: scrollPosition.viewID(type: String.self)) { _, topWeekID in
             onTopWeekChange(topWeekID)
         }
         .onChange(of: scrollRequest) { _, request in
             guard let request else { return }
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = request.disablesAnimations
-            withTransaction(transaction) {
-                scrollPosition.scrollTo(id: request.weekID, anchor: .top)
+            if request.disablesAnimations {
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    scrollPosition.scrollTo(id: request.weekID, anchor: .top)
+                }
+            } else {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    scrollPosition.scrollTo(id: request.weekID, anchor: .top)
+                }
             }
         }
     }

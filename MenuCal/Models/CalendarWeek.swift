@@ -7,5 +7,11 @@ struct CalendarWeek: Identifiable, Hashable, Sendable {
     // Owning month (the month holding the majority of the week's days), used to
     // drive the header title and month-level jumps.
     let monthID: String
+    let startDayKey: Int
+    let endDayKey: Int
     let days: [CalendarDay]
+
+    func contains(dayKey: Int) -> Bool {
+        dayKey >= startDayKey && dayKey <= endDayKey
+    }
 }

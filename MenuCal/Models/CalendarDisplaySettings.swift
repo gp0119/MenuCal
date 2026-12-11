@@ -71,7 +71,7 @@ struct CalendarColor: Codable, Equatable, Sendable {
     )
 }
 
-struct CalendarDisplaySettings: Codable, Sendable {
+struct CalendarDisplaySettings: Codable, Equatable, Sendable {
     var showLunarCalendar: Bool
     var showSolarTerms: Bool
     var showPublicHolidays: Bool

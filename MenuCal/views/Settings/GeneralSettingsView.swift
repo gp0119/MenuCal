@@ -10,11 +10,13 @@ import SwiftUI
 
 struct GeneralSettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @EnvironmentObject private var store: SettingsStore
+    @Environment(SettingsStore.self) private var store
     @State private var loginItemStatus = SMAppService.mainApp.status
     @State private var errorMessage: String?
 
     var body: some View {
+        @Bindable var store = store
+
         Form {
             Section("外观") {
                 Picker("模式", selection: $store.appearance) {
@@ -29,6 +31,8 @@ struct GeneralSettingsView: View {
 
             Section {
                 Toggle("登录时自动启动", isOn: launchAtLoginBinding)
+            } header: {
+                Text("启动")
             } footer: {
                 if loginItemStatus == .requiresApproval {
                     VStack(alignment: .leading, spacing: 8) {
@@ -40,15 +44,21 @@ struct GeneralSettingsView: View {
                 }
             }
 
-            Section {
+            Section("时间格式") {
                 Toggle("使用 24 小时制", isOn: $store.uses24HourTime)
                 Toggle("显示上午/下午", isOn: $store.showsAMPM)
                     .disabled(store.uses24HourTime)
+                    .opacity(store.uses24HourTime ? 0.55 : 1)
             }
 
             Section {
                 Toggle("记住上次展示时间", isOn: $store.remembersLastDisplayedDate)
                 Toggle("显示周数", isOn: $store.showsWeekNumbers)
+            } header: {
+                Text("日历行为")
+            } footer: {
+                Text("关闭“记住上次展示时间”后，重新打开日历弹窗会自动回到今天。")
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

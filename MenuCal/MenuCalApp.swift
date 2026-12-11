@@ -5,43 +5,77 @@
 //  Created by gp on 2026/6/3.
 //
 
+import AppKit
+import Combine
 import Sparkle
 import SwiftUI
-import Combine
 
+@MainActor
 private final class CalendarDayClock: ObservableObject {
     @Published private(set) var currentDate = Date.now
 
-    private let calendar: Calendar
+    private var timer: Timer?
     private var cancellables: Set<AnyCancellable> = []
 
-    init(calendar: Calendar = .current) {
-        self.calendar = calendar
+    init() {
+        let notifications: [Notification.Name] = [
+            .NSCalendarDayChanged,
+            .NSSystemClockDidChange,
+            .NSSystemTimeZoneDidChange,
+        ]
+        for name in notifications {
+            NotificationCenter.default.publisher(for: name)
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in
+                    self?.update(to: .now)
+                }
+                .store(in: &cancellables)
+        }
 
-        Timer.publish(every: 60, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] date in
-                self?.update(to: date)
-            }
-            .store(in: &cancellables)
-
-        NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+        NSWorkspace.shared.notificationCenter
+            .publisher(for: NSWorkspace.didWakeNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.update(to: .now)
             }
             .store(in: &cancellables)
+
+        scheduleMidnightTimer()
+    }
+
+    deinit {
+        timer?.invalidate()
     }
 
     private func update(to date: Date) {
-        guard !calendar.isDate(date, inSameDayAs: currentDate) else { return }
+        scheduleMidnightTimer(from: date)
+        guard !Calendar.current.isDate(date, inSameDayAs: currentDate) else { return }
         currentDate = date
+    }
+
+    private func scheduleMidnightTimer(from now: Date = .now) {
+        timer?.invalidate()
+        let calendar = Calendar.current
+        let nextMidnight = calendar.nextDate(
+            after: now,
+            matching: DateComponents(hour: 0, minute: 0, second: 0),
+            matchingPolicy: .nextTime
+        ) ?? now.addingTimeInterval(3600)
+        let delay = max(1.0, nextMidnight.timeIntervalSince(now) + 0.5)
+        let newTimer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.update(to: .now)
+            }
+        }
+        newTimer.tolerance = 1.0
+        RunLoop.main.add(newTimer, forMode: .common)
+        timer = newTimer
     }
 }
 
 @main
 struct MenuCalApp: App {
-    @StateObject private var settingsStore = SettingsStore()
+    @State private var settingsStore = SettingsStore()
     @StateObject private var dayClock = CalendarDayClock()
     private let updaterController: SPUStandardUpdaterController
 
@@ -61,16 +95,16 @@ struct MenuCalApp: App {
                 currentDate: dayClock.currentDate
             )
                 .id(settingsStore.calendar.weekStartDay)
-                .environmentObject(settingsStore)
+                .environment(settingsStore)
         } label: {
             MenuBarLabelView()
-                .environmentObject(settingsStore)
+                .environment(settingsStore)
         }
         .menuBarExtraStyle(.window)
 
         Settings {
             SettingsView()
-                .environmentObject(settingsStore)
+                .environment(settingsStore)
         }
     }
 }

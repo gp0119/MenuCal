@@ -10,6 +10,7 @@ import Foundation
 enum MenuBarIconStyle: String, CaseIterable, Codable, Identifiable, Sendable {
     case calendar
     case sfDayOfMonth
+    case solidDay
     case dayOfMonth
     case weekday
 
@@ -17,10 +18,11 @@ enum MenuBarIconStyle: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .calendar: "日历图标"
-        case .sfDayOfMonth: "SF 日期图标"
-        case .dayOfMonth: "当天日期"
-        case .weekday: "星期"
+        case .calendar: "简约日历"
+        case .sfDayOfMonth: "线框日期"
+        case .solidDay: "实心日期"
+        case .dayOfMonth: "月日卡片"
+        case .weekday: "星期卡片"
         }
     }
 }

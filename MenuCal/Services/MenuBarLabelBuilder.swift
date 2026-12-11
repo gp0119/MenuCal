@@ -8,12 +8,20 @@
 import Foundation
 
 struct MenuBarCalendarGlyph: Hashable {
+    enum Variant: Hashable {
+        case minimalCalendar
+        case outlinedDay
+        case solidDay
+        case splitCard
+    }
+
+    let variant: Variant
     let headerText: String?
     let bodyText: String
 }
 
-struct MenuBarSegment: Identifiable {
-    enum Kind {
+struct MenuBarSegment: Identifiable, Hashable {
+    enum Kind: Hashable {
         case icon(systemName: String)
         case calendarGlyph(MenuBarCalendarGlyph)
         case text(String)
@@ -30,17 +38,20 @@ enum MenuBarLabelBuilder {
         uses24HourTime: Bool,
         showsAMPM: Bool
     ) -> [MenuBarSegment] {
-        settings.items
-            .filter(\.isEnabled)
-            .compactMap {
-                segment(
-                    for: $0.component,
-                    date: date,
-                    settings: settings,
-                    uses24HourTime: uses24HourTime,
-                    showsAMPM: showsAMPM
-                )
+        var result: [MenuBarSegment] = []
+        result.reserveCapacity(settings.items.count)
+        for item in settings.items where item.isEnabled {
+            if let seg = segment(
+                for: item.component,
+                date: date,
+                settings: settings,
+                uses24HourTime: uses24HourTime,
+                showsAMPM: showsAMPM
+            ) {
+                result.append(seg)
             }
+        }
+        return result
     }
 
     private static func segment(
@@ -79,34 +90,47 @@ enum MenuBarLabelBuilder {
         }
     }
 
-    /// The content drawn inside the calendar glyph for a given icon style, or
-    /// `nil` for the plain calendar symbol. Shared with the settings picker.
+    /// The custom handcrafted calendar glyph for a given icon style.
+    /// Shared with the settings picker and preview.
     static func iconGlyph(for style: MenuBarIconStyle, date: Date) -> MenuBarCalendarGlyph? {
+        let dayText = dayFormatter.string(from: date)
         switch style {
-        case .calendar, .sfDayOfMonth:
-            return nil
+        case .calendar:
+            return MenuBarCalendarGlyph(
+                variant: .minimalCalendar,
+                headerText: nil,
+                bodyText: ""
+            )
+        case .sfDayOfMonth:
+            return MenuBarCalendarGlyph(
+                variant: .outlinedDay,
+                headerText: nil,
+                bodyText: dayText
+            )
+        case .solidDay:
+            return MenuBarCalendarGlyph(
+                variant: .solidDay,
+                headerText: nil,
+                bodyText: dayText
+            )
         case .dayOfMonth:
             return MenuBarCalendarGlyph(
+                variant: .splitCard,
                 headerText: monthFormatter.string(from: date),
-                bodyText: dayFormatter.string(from: date)
+                bodyText: dayText
             )
         case .weekday:
+            let weekdayIndex = max(0, min(6, calendar.component(.weekday, from: date) - 1))
             return MenuBarCalendarGlyph(
-                headerText: shortWeekdays[calendar.component(.weekday, from: date) - 1],
-                bodyText: dayFormatter.string(from: date)
+                variant: .splitCard,
+                headerText: shortWeekdays[weekdayIndex],
+                bodyText: dayText
             )
         }
     }
 
     static func iconSystemName(for style: MenuBarIconStyle, date: Date) -> String? {
-        switch style {
-        case .calendar:
-            return "calendar"
-        case .sfDayOfMonth:
-            return "\(calendar.component(.day, from: date)).calendar"
-        case .dayOfMonth, .weekday:
-            return nil
-        }
+        nil
     }
 
     private static func iconSegment(style: MenuBarIconStyle, date: Date) -> MenuBarSegment? {
@@ -125,12 +149,13 @@ enum MenuBarLabelBuilder {
     }
 
     private static let locale = Locale(identifier: "zh_CN")
-    private static let calendar = Calendar(identifier: .gregorian)
+    private static var calendar: Calendar { Calendar.autoupdatingCurrent }
     private static let shortWeekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
 
     private static func formatter(_ format: String) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = locale
+        formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat = format
         return formatter
     }

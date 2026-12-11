@@ -8,9 +8,18 @@
 import SwiftUI
 
 struct CalendarSettingsView: View {
-    @EnvironmentObject private var store: SettingsStore
+    @Environment(SettingsStore.self) private var store
+
+    private var hasCustomColors: Bool {
+        store.calendar.accentColor != nil
+            || store.calendar.holidayColor != nil
+            || store.calendar.workdayColor != nil
+            || store.calendar.festivalColor != nil
+            || store.calendar.solarTermColor != nil
+    }
 
     var body: some View {
+        @Bindable var store = store
         Form {
             Section("显示内容") {
                 Toggle("显示农历", isOn: $store.calendar.showLunarCalendar)
@@ -25,10 +34,11 @@ struct CalendarSettingsView: View {
                             .tag(day)
                     }
                 }
+                .pickerStyle(.segmented)
                 .labelsHidden()
             }
 
-            Section("颜色") {
+            Section {
                 CalendarColorPickerRow(
                     title: "今日颜色",
                     defaultColor: .defaultAccent,
@@ -69,9 +79,31 @@ struct CalendarSettingsView: View {
                         fallback: .defaultSolarTerm
                     )
                 )
+            } header: {
+                HStack {
+                    Text("颜色")
+                    Spacer()
+                    if hasCustomColors {
+                        Button("恢复全部默认") {
+                            resetAllColors()
+                        }
+                        .font(.caption)
+                        .buttonStyle(.link)
+                    }
+                }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func resetAllColors() {
+        var settings = store.calendar
+        settings.accentColor = nil
+        settings.holidayColor = nil
+        settings.workdayColor = nil
+        settings.festivalColor = nil
+        settings.solarTermColor = nil
+        store.calendar = settings
     }
 
     private func calendarColorBinding(
@@ -84,7 +116,11 @@ struct CalendarSettingsView: View {
             },
             set: { color in
                 var settings = store.calendar
-                settings[keyPath: keyPath] = color
+                let tolerance = 0.001
+                let isDefault = abs(color.red - fallback.red) < tolerance
+                    && abs(color.green - fallback.green) < tolerance
+                    && abs(color.blue - fallback.blue) < tolerance
+                settings[keyPath: keyPath] = isDefault ? nil : color
                 store.calendar = settings
             }
         )

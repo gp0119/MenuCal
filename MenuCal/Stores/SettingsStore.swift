@@ -6,29 +6,43 @@
 //
 
 import AppKit
-import Combine
 import Foundation
+import Observation
 
 @MainActor
-final class SettingsStore: ObservableObject {
-    @Published var menuBar: MenuBarDisplaySettings {
-        didSet { persist(menuBar, forKey: Keys.menuBar) }
-    }
-
-    @Published var calendar: CalendarDisplaySettings {
-        didSet { persist(calendar, forKey: Keys.calendar) }
-    }
-
-    @Published var uses24HourTime: Bool {
-        didSet { defaults.set(uses24HourTime, forKey: Keys.uses24HourTime) }
-    }
-
-    @Published var showsAMPM: Bool {
-        didSet { defaults.set(showsAMPM, forKey: Keys.showsAMPM) }
-    }
-
-    @Published var remembersLastDisplayedDate: Bool {
+@Observable
+final class SettingsStore {
+    var menuBar: MenuBarDisplaySettings {
         didSet {
+            guard menuBar != oldValue else { return }
+            persist(menuBar, forKey: Keys.menuBar)
+        }
+    }
+
+    var calendar: CalendarDisplaySettings {
+        didSet {
+            guard calendar != oldValue else { return }
+            scheduleCalendarPersist()
+        }
+    }
+
+    var uses24HourTime: Bool {
+        didSet {
+            guard uses24HourTime != oldValue else { return }
+            defaults.set(uses24HourTime, forKey: Keys.uses24HourTime)
+        }
+    }
+
+    var showsAMPM: Bool {
+        didSet {
+            guard showsAMPM != oldValue else { return }
+            defaults.set(showsAMPM, forKey: Keys.showsAMPM)
+        }
+    }
+
+    var remembersLastDisplayedDate: Bool {
+        didSet {
+            guard remembersLastDisplayedDate != oldValue else { return }
             defaults.set(
                 remembersLastDisplayedDate,
                 forKey: Keys.remembersLastDisplayedDate
@@ -36,19 +50,24 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    @Published var showsWeekNumbers: Bool {
-        didSet { defaults.set(showsWeekNumbers, forKey: Keys.showsWeekNumbers) }
+    var showsWeekNumbers: Bool {
+        didSet {
+            guard showsWeekNumbers != oldValue else { return }
+            defaults.set(showsWeekNumbers, forKey: Keys.showsWeekNumbers)
+        }
     }
 
-    @Published var appearance: AppAppearance {
+    var appearance: AppAppearance {
         didSet {
+            guard appearance != oldValue else { return }
             defaults.set(appearance.rawValue, forKey: Keys.appearance)
             Self.applyAppearance(appearance)
         }
     }
 
-    @Published var usesTranslucentCalendarBackground: Bool {
+    var usesTranslucentCalendarBackground: Bool {
         didSet {
+            guard usesTranslucentCalendarBackground != oldValue else { return }
             defaults.set(
                 usesTranslucentCalendarBackground,
                 forKey: Keys.usesTranslucentCalendarBackground
@@ -67,7 +86,10 @@ final class SettingsStore: ObservableObject {
         static let usesTranslucentCalendarBackground = "usesTranslucentCalendarBackground"
     }
 
-    private let defaults: UserDefaults
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let encoder = JSONEncoder()
+    @ObservationIgnored private var calendarPersistTask: Task<Void, Never>?
+    @ObservationIgnored private var terminateObserver: NSObjectProtocol?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -90,16 +112,56 @@ final class SettingsStore: ObservableObject {
         usesTranslucentCalendarBackground =
             defaults.object(forKey: Keys.usesTranslucentCalendarBackground) as? Bool ?? true
         Self.applyAppearance(appearance)
-    }
 
-    private static func applyAppearance(_ appearance: AppAppearance) {
-        DispatchQueue.main.async {
-            NSApplication.shared.appearance = appearance.nsAppearance
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.flushPendingCalendarPersist()
+            }
         }
     }
 
+    deinit {
+        calendarPersistTask?.cancel()
+        if let terminateObserver {
+            NotificationCenter.default.removeObserver(terminateObserver)
+        }
+    }
+
+    private static func applyAppearance(_ appearance: AppAppearance) {
+        if let app = NSApp {
+            app.appearance = appearance.nsAppearance
+        } else {
+            DispatchQueue.main.async {
+                NSApplication.shared.appearance = appearance.nsAppearance
+            }
+        }
+    }
+
+    /// Coalesces rapid calendar settings edits (such as dragging a ColorPicker)
+    /// into a single UserDefaults write while keeping live UI updates instant.
+    private func scheduleCalendarPersist() {
+        calendarPersistTask?.cancel()
+        calendarPersistTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self else { return }
+            self.persist(self.calendar, forKey: Keys.calendar)
+            self.calendarPersistTask = nil
+        }
+    }
+
+    private func flushPendingCalendarPersist() {
+        guard calendarPersistTask != nil else { return }
+        calendarPersistTask?.cancel()
+        calendarPersistTask = nil
+        persist(calendar, forKey: Keys.calendar)
+    }
+
     private func persist<T: Encodable>(_ value: T, forKey key: String) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
+        guard let data = try? encoder.encode(value) else { return }
         defaults.set(data, forKey: key)
     }
 

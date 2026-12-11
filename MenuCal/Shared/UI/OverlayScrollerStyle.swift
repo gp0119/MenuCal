@@ -13,24 +13,37 @@ private struct OverlayScrollerStyleAccessor: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? OverlayScrollerStyleView)?.configureEnclosingScrollView()
+        (nsView as? OverlayScrollerStyleView)?.configureEnclosingScrollViewIfNeeded()
     }
 }
 
 private final class OverlayScrollerStyleView: NSView {
+    private weak var configuredScrollView: NSScrollView?
+    private var isConfigurationScheduled = false
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        configureEnclosingScrollView()
+        configureEnclosingScrollViewIfNeeded()
     }
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        configureEnclosingScrollView()
+        configureEnclosingScrollViewIfNeeded()
     }
 
-    func configureEnclosingScrollView() {
+    func configureEnclosingScrollViewIfNeeded() {
+        if let scrollView = enclosingScrollView, scrollView === configuredScrollView {
+            return
+        }
+        guard !isConfigurationScheduled else { return }
+        isConfigurationScheduled = true
+
         DispatchQueue.main.async { [weak self] in
-            guard let scrollView = self?.enclosingScrollView else { return }
+            guard let self else { return }
+            self.isConfigurationScheduled = false
+            guard let scrollView = self.enclosingScrollView else { return }
+            guard scrollView !== self.configuredScrollView else { return }
+
             scrollView.scrollerStyle = .overlay
             scrollView.scrollerKnobStyle = .default
             scrollView.autohidesScrollers = true
@@ -42,6 +55,7 @@ private final class OverlayScrollerStyleView: NSView {
                 scroller.controlSize = .small
                 scrollView.verticalScroller = scroller
             }
+            self.configuredScrollView = scrollView
         }
     }
 }
